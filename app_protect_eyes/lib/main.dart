@@ -6,6 +6,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'services/eye_tracking_service.dart';
 import 'services/timer_service.dart';
+import 'services/tray_service.dart';
 import 'widgets/timer_card.dart';
 import 'widgets/stats_card.dart';
 import 'widgets/settings_card.dart';
@@ -27,6 +28,7 @@ Future<void> main() async {
       title: '🛡️ Protect Eyes AI Dashboard',
     );
     windowManager.waitUntilReadyToShow(windowOptions, () async {
+      await windowManager.setPreventClose(true);
       await windowManager.show();
       await windowManager.focus();
     });
@@ -70,26 +72,39 @@ class CameraScreen extends StatefulWidget {
   State<CameraScreen> createState() => _CameraScreenState();
 }
 
-class _CameraScreenState extends State<CameraScreen> {
+class _CameraScreenState extends State<CameraScreen> with WindowListener {
   final TimerService _timerService = TimerService();
   final EyeTrackingService _eyeTrackingService = EyeTrackingService();
+  final TrayService _trayService = TrayService();
 
   @override
   void initState() {
     super.initState();
+    windowManager.addListener(this);
+    _trayService.init();
     _eyeTrackingService.initAll(cameras, () {
       _timerService.startWorkTimer(() => _eyeTrackingService.isLookingAtScreen);
       _eyeTrackingService.startDetectionLoop((isLooking) {
-        _timerService.handleLookingStatus(isLooking);
+        // Trạng thái isLooking được cập nhật và _timerService tự động lấy mỗi giây
       });
     });
   }
 
   @override
   void dispose() {
+    windowManager.removeListener(this);
+    _trayService.dispose();
     _timerService.dispose();
     _eyeTrackingService.dispose();
     super.dispose();
+  }
+
+  @override
+  void onWindowClose() async {
+    bool isPreventClose = await windowManager.isPreventClose();
+    if (isPreventClose) {
+      windowManager.hide();
+    }
   }
 
   String get _currentStatusMessage {
@@ -378,16 +393,10 @@ class _CameraScreenState extends State<CameraScreen> {
                                     ),
                                     padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                                   ),
-                                  icon: const Icon(Icons.power_settings_new, size: 18),
-                                  label: const Text("Thoát", style: TextStyle(fontWeight: FontWeight.bold)),
+                                  icon: const Icon(Icons.arrow_downward, size: 18),
+                                  label: const Text("Ẩn xuống khay", style: TextStyle(fontWeight: FontWeight.bold)),
                                   onPressed: () async {
-                                    _timerService.dispose();
-                                    _eyeTrackingService.dispose();
-                                    if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
-                                      await windowManager.destroy();
-                                    } else {
-                                      exit(0);
-                                    }
+                                    windowManager.hide();
                                   },
                                 ),
                               ],
@@ -406,10 +415,8 @@ class _CameraScreenState extends State<CameraScreen> {
                             ),
                             const SizedBox(height: 16),
                             SettingsCard(
-                              sensitivity: _eyeTrackingService.sensitivity,
                               useTestTime: _timerService.useTestTime,
                               soundEnabled: _timerService.soundEnabled,
-                              onSensitivityChanged: _eyeTrackingService.setSensitivity,
                               onTestTimeChanged: _timerService.setTestMode,
                               onSoundEnabledChanged: _timerService.setSoundEnabled,
                             ),

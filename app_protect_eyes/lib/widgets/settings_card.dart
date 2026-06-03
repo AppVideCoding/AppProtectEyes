@@ -1,19 +1,15 @@
 import 'package:flutter/material.dart';
 
 class SettingsCard extends StatelessWidget {
-  final String sensitivity;
   final bool useTestTime;
   final bool soundEnabled;
-  final ValueChanged<String> onSensitivityChanged;
   final ValueChanged<bool> onTestTimeChanged;
   final ValueChanged<bool> onSoundEnabledChanged;
 
   const SettingsCard({
     super.key,
-    required this.sensitivity,
     required this.useTestTime,
     required this.soundEnabled,
-    required this.onSensitivityChanged,
     required this.onTestTimeChanged,
     required this.onSoundEnabledChanged,
   });
@@ -43,35 +39,7 @@ class SettingsCard extends StatelessWidget {
           ),
           const Divider(height: 24, color: Colors.white10),
           
-          // Sensitivity Setting
-          const Text(
-            "Độ nhạy phát hiện nhìn lệch mặt & mắt",
-            style: TextStyle(fontSize: 13, color: Colors.white70),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: ["Strict", "Normal", "Relaxed"].map((mode) {
-              final isSelected = sensitivity == mode;
-              return Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                  child: ChoiceChip(
-                    label: Text(mode, style: TextStyle(color: isSelected ? Colors.black : Colors.white)),
-                    selected: isSelected,
-                    selectedColor: const Color(0xFF14B8A6),
-                    backgroundColor: Colors.white.withOpacity(0.05),
-                    onSelected: (bool selected) {
-                      if (selected) {
-                        onSensitivityChanged(mode);
-                      }
-                    },
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-          const SizedBox(height: 16),
+
 
           // Test Mode vs Production Mode Setting
           Row(

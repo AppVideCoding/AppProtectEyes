@@ -6,105 +6,158 @@ import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:face_detection_tflite/face_detection_tflite.dart' as tflite;
 
-class EyeTrackingService extends ChangeNotifier {
-  CameraController? controller;
-  tflite.FaceDetector? faceDetector;
+// Enum type-safe thay vì raw String cho cấu hình độ nhạy cảm
+enum GazeSensitivity { strict, normal, relaxed }
 
-  bool isDetecting = false;
-  bool cameraReady = false;
-  bool aiReady = false;
-  
-  String statusMessage = "Đang khởi động...";
-  String gazeInfo = "";
-  
-  bool isLookingAtScreen = false;
-  
-  double yawOffset = 0.0;
-  double pitchOffset = 0.0;
-  double leftH = 0.0;
-  double leftV = 0.0;
-  double rightH = 0.0;
-  double rightV = 0.0;
-  
-  String sensitivity = "Normal";
-  
+// Record typedefs cho kiểu trả về type-safe, thay thế Map<String, double>
+typedef _GazeOffset = ({double hOffset, double vOffset});
+typedef _HeadPoseOffset = ({double yawOffset, double pitchOffset});
+
+class EyeTrackingService extends ChangeNotifier {
+  CameraController? _controller;
+  CameraController? get controller => _controller;
+
+  tflite.FaceDetector? _faceDetector;
+  tflite.FaceDetector? get faceDetector => _faceDetector;
+
+  bool _isDetecting = false;
+  bool get isDetecting => _isDetecting;
+
+  bool _cameraReady = false;
+  bool get cameraReady => _cameraReady;
+
+  bool _aiReady = false;
+  bool get aiReady => _aiReady;
+
+  String _statusMessage = "Đang khởi động...";
+  String get statusMessage => _statusMessage;
+
+  String _gazeInfo = "";
+  String get gazeInfo => _gazeInfo;
+
+  bool _isLookingAtScreen = false;
+  bool get isLookingAtScreen => _isLookingAtScreen;
+
+  double _yawOffset = 0.0;
+  double get yawOffset => _yawOffset;
+
+  double _pitchOffset = 0.0;
+  double get pitchOffset => _pitchOffset;
+
+  double _leftH = 0.0;
+  double get leftH => _leftH;
+
+  double _leftV = 0.0;
+  double get leftV => _leftV;
+
+  double _rightH = 0.0;
+  double get rightH => _rightH;
+
+  double _rightV = 0.0;
+  double get rightV => _rightV;
+
+  GazeSensitivity _sensitivity = GazeSensitivity.normal;
+  GazeSensitivity get sensitivity => _sensitivity;
+
+  bool _isDisposed = false;
+
   Timer? _detectionTimer;
 
-  // Cấu hình threshold
-  double get hGazeThreshold {
-    if (sensitivity == "Strict") return 0.15; 
-    if (sensitivity == "Relaxed") return 0.30; 
-    return 0.20; 
-  }
+  // Named constants cho gaze algorithm — tránh magic numbers
+  static const double _kYawWeight = 0.85;
+  static const double _kPitchWeight = 0.80;
+  static const double _kBaselineScreenV = 0.30;
+  static const double _kBaselineScreenH = 0.05;
+  static const double _kMaxHeadYaw = 0.40;
+  static const double _kMaxHeadPitch = 0.40;
+  static const double _kPitchNeutralRatio = 0.40;
+  static const double _kPitchEyeWidthRatio = 0.35;
 
-  double get vGazeThreshold {
-    if (sensitivity == "Strict") return 0.08; 
-    if (sensitivity == "Relaxed") return 0.20;
-    return 0.12; 
-  }
+  // Cấu hình threshold dùng switch expression — exhaustive, type-safe, không cần default
+  double get hGazeThreshold => switch (_sensitivity) {
+    GazeSensitivity.strict  => 0.15,
+    GazeSensitivity.normal  => 0.20,
+    GazeSensitivity.relaxed => 0.30,
+  };
 
-  double get yawThreshold {
-    if (sensitivity == "Strict") return 0.15;
-    if (sensitivity == "Relaxed") return 0.30;
-    return 0.20;
-  }
+  double get vGazeThreshold => switch (_sensitivity) {
+    GazeSensitivity.strict  => 0.08,
+    GazeSensitivity.normal  => 0.12,
+    GazeSensitivity.relaxed => 0.20,
+  };
 
-  double get pitchThreshold {
-    if (sensitivity == "Strict") return 0.15;
-    if (sensitivity == "Relaxed") return 0.30;
-    return 0.20;
-  }
+  double get yawThreshold => switch (_sensitivity) {
+    GazeSensitivity.strict  => 0.15,
+    GazeSensitivity.normal  => 0.20,
+    GazeSensitivity.relaxed => 0.30,
+  };
 
-  void setSensitivity(String value) {
-    sensitivity = value;
+  double get pitchThreshold => switch (_sensitivity) {
+    GazeSensitivity.strict  => 0.15,
+    GazeSensitivity.normal  => 0.20,
+    GazeSensitivity.relaxed => 0.30,
+  };
+
+  void setSensitivity(GazeSensitivity value) {
+    _sensitivity = value;
     notifyListeners();
   }
 
   Future<void> initAll(List<CameraDescription> cameras, VoidCallback onReady) async {
-    statusMessage = "Đang tải mô hình AI...";
+    _statusMessage = "Đang tải mô hình AI...";
     notifyListeners();
 
     try {
-      faceDetector = await tflite.FaceDetector.create(
+      _faceDetector = await tflite.FaceDetector.create(
         model: tflite.FaceDetectionModel.full,
       );
-      aiReady = true;
-      statusMessage = "AI sẵn sàng. Đang mở Camera...";
-      notifyListeners();
     } catch (e) {
       developer.log("Lỗi khởi tạo AI: $e", name: 'EyeTrackingService');
-      statusMessage = "Lỗi tải AI: $e";
+      if (_isDisposed) return;
+      _statusMessage = "Lỗi tải AI: $e";
       notifyListeners();
       return;
     }
+    if (_isDisposed) return;  // guard sau await khởi tạo AI
+    _aiReady = true;
+    _statusMessage = "AI sẵn sàng. Đang mở Camera...";
+    notifyListeners();
 
     if (cameras.isEmpty) {
-      statusMessage = "Không tìm thấy Camera!";
+      _statusMessage = "Không tìm thấy Camera!";
       notifyListeners();
       return;
     }
 
-    controller = CameraController(
+    _controller = CameraController(
       cameras[0],
       ResolutionPreset.low,
       enableAudio: false,
     );
 
     try {
-      await controller!.initialize();
-      cameraReady = true;
-      statusMessage = "Sẵn sàng! Đang chờ camera ổn định...";
-      notifyListeners();
+      await _controller!.initialize();
     } catch (e) {
-      statusMessage = "Lỗi mở camera: $e";
+      await _controller?.dispose();
+      _controller = null;
+      await _faceDetector?.dispose();
+      _faceDetector = null;
+      _aiReady = false;
+      if (_isDisposed) return;
+      _statusMessage = "Lỗi mở camera: $e";
       notifyListeners();
       return;
     }
+    if (_isDisposed) return;  // guard sau await khởi tạo camera
+    _cameraReady = true;
+    _statusMessage = "Sẵn sàng! Đang chờ camera ổn định...";
+    notifyListeners();
 
     await Future.delayed(const Duration(seconds: 2));
+    if (_isDisposed) return;  // guard sau delay 2 giây
 
-    if (cameraReady && aiReady) {
-      statusMessage = "✅ Đang bảo vệ mắt...";
+    if (_cameraReady && _aiReady) {
+      _statusMessage = "✅ Đang bảo vệ mắt...";
       onReady();
       notifyListeners();
     }
@@ -113,32 +166,39 @@ class EyeTrackingService extends ChangeNotifier {
   void startDetectionLoop(Function(bool) onDetectionResult) {
     _detectionTimer?.cancel();
     _detectionTimer = Timer.periodic(const Duration(seconds: 3), (timer) {
-      if (isDetecting) return;
-      if (controller == null || !controller!.value.isInitialized) return;
+      if (_isDetecting) return;
+      if (_controller == null || !_controller!.value.isInitialized) return;
       _captureAndDetect(onDetectionResult);
     });
   }
 
   Future<void> _captureAndDetect(Function(bool) onDetectionResult) async {
-    isDetecting = true;
+    if (_isDisposed) return;
+    final localController = _controller;
+    final localDetector = _faceDetector;  // capture local để tránh null sau async gap
+    if (localController == null || !localController.value.isInitialized) return;
+    if (localDetector == null) return;
+    _isDetecting = true;
     String? filePath;
     try {
-      XFile file = await controller!.takePicture();
+      XFile file = await localController.takePicture();
       filePath = file.path;
+      if (_isDisposed) return;  // guard sau await takePicture
 
-      List<tflite.Face> faces = await faceDetector!.detectFacesFromFilepath(filePath);
+      List<tflite.Face> faces = await localDetector.detectFacesFromFilepath(filePath);
+      if (_isDisposed) return;  // guard sau await detectFaces
 
       if (faces.isNotEmpty) {
         tflite.Face face = faces.first;
-        isLookingAtScreen = _isGazingAtScreen(face);
-        onDetectionResult(isLookingAtScreen);
+        _isLookingAtScreen = _isGazingAtScreen(face);
+        onDetectionResult(_isLookingAtScreen);
       } else {
-        isLookingAtScreen = false;
-        yawOffset = 0.0;
-        pitchOffset = 0.0;
-        leftH = 0.0; leftV = 0.0;
-        rightH = 0.0; rightV = 0.0;
-        gazeInfo = "Không tìm thấy khuôn mặt trong camera";
+        _isLookingAtScreen = false;
+        _yawOffset = 0.0;
+        _pitchOffset = 0.0;
+        _leftH = 0.0; _leftV = 0.0;
+        _rightH = 0.0; _rightV = 0.0;
+        _gazeInfo = "Không tìm thấy khuôn mặt trong camera";
         onDetectionResult(false);
       }
       notifyListeners();
@@ -148,17 +208,18 @@ class EyeTrackingService extends ChangeNotifier {
       if (filePath != null) {
         try { await File(filePath).delete(); } catch (_) {}
       }
-      isDetecting = false;
+      _isDetecting = false;
     }
   }
 
-  Map<String, double> _getEyeGazeOffsets(tflite.Eye eye) {
+  // Trả về _GazeOffset record thay vì Map<String, double> — type-safe, không rủi ro null
+  _GazeOffset _getEyeGazeOffsets(tflite.Eye eye) {
     final iris = eye.irisCenter;
     final mesh = eye.mesh;
 
     if (mesh.length < 15) {
       final contour = eye.irisContour;
-      if (contour.isEmpty) return {"hOffset": 0.0, "vOffset": 0.0};
+      if (contour.isEmpty) return (hOffset: 0.0, vOffset: 0.0);
       double cx = 0, cy = 0;
       for (final p in contour) { cx += p.x; cy += p.y; }
       cx /= contour.length; cy /= contour.length;
@@ -170,11 +231,8 @@ class EyeTrackingService extends ChangeNotifier {
         double d = sqrt(pow(p.x - cx, 2) + pow(p.y - cy, 2));
         if (d > maxExtent) maxExtent = d;
       }
-      if (maxExtent == 0) return {"hOffset": 0.0, "vOffset": 0.0};
-      return {
-        "hOffset": dx / maxExtent,
-        "vOffset": dy / maxExtent,
-      };
+      if (maxExtent == 0) return (hOffset: 0.0, vOffset: 0.0);
+      return (hOffset: dx / maxExtent, vOffset: dy / maxExtent);
     }
 
     double eyeMinX = double.infinity, eyeMaxX = double.negativeInfinity;
@@ -188,18 +246,16 @@ class EyeTrackingService extends ChangeNotifier {
 
     double eyeWidth = eyeMaxX - eyeMinX;
     double eyeHeight = eyeMaxY - eyeMinY;
-    if (eyeWidth == 0 || eyeHeight == 0) return {"hOffset": 0.0, "vOffset": 0.0};
+    if (eyeWidth == 0 || eyeHeight == 0) return (hOffset: 0.0, vOffset: 0.0);
 
     double hRatio = (iris.x - eyeMinX) / eyeWidth;
     double vRatio = (iris.y - eyeMinY) / eyeHeight;
 
-    return {
-      "hOffset": hRatio - 0.5,
-      "vOffset": vRatio - 0.5,
-    };
+    return (hOffset: hRatio - 0.5, vOffset: vRatio - 0.5);
   }
 
-  Map<String, double> _getHeadPoseOffsets(tflite.Face face) {
+  // Trả về _HeadPoseOffset record, đã bỏ rollOffset vì không được dùng đến
+  _HeadPoseOffset _getHeadPoseOffsets(tflite.Face face) {
     double? leftEyeX, rightEyeX, leftEyeY, rightEyeY, noseX, noseY, mouthY;
 
     final faceMesh = face.mesh;
@@ -227,7 +283,7 @@ class EyeTrackingService extends ChangeNotifier {
     }
 
     if (leftEyeX == null || rightEyeX == null || noseX == null || noseY == null) {
-      return {"yawOffset": 0.0, "pitchOffset": 0.0, "rollOffset": 0.0};
+      return (yawOffset: 0.0, pitchOffset: 0.0);
     }
 
     double dLeft = (noseX - leftEyeX).abs();
@@ -243,36 +299,28 @@ class EyeTrackingService extends ChangeNotifier {
       double totalDist = dEyeToNose + dNoseToMouth;
       if (totalDist > 0) {
         double pitchRatio = dEyeToNose / totalDist;
-        calculatedPitchOffset = pitchRatio - 0.4;
+        calculatedPitchOffset = pitchRatio - _kPitchNeutralRatio;
       }
     } else {
       double eyeWidth = (rightEyeX - leftEyeX).abs();
       if (eyeWidth > 0) {
         double ratio = (noseY - eyeMidY) / eyeWidth;
-        calculatedPitchOffset = ratio - 0.35;
+        calculatedPitchOffset = ratio - _kPitchEyeWidthRatio;
       }
     }
 
-    double dx = rightEyeX - leftEyeX;
-    double dy = rightEyeY - leftEyeY;
-    double rollOffset = dx != 0 ? dy / dx : 0.0;
-
-    return {
-      "yawOffset": calculatedYawOffset,
-      "pitchOffset": calculatedPitchOffset,
-      "rollOffset": rollOffset,
-    };
+    return (yawOffset: calculatedYawOffset, pitchOffset: calculatedPitchOffset);
   }
 
   bool _isGazingAtScreen(tflite.Face face) {
     try {
       final headPose = _getHeadPoseOffsets(face);
-      double yaw = headPose["yawOffset"]!;
-      double pitch = headPose["pitchOffset"]!;
-      double roll = headPose["rollOffset"]!;
+      // Truy cập record field trực tiếp — không cần null-forgiving operator (!) trên Map lookup
+      double yaw = headPose.yawOffset;
+      double pitch = headPose.pitchOffset;
 
-      yawOffset = yaw;
-      pitchOffset = pitch;
+      _yawOffset = yaw;
+      _pitchOffset = pitch;
 
       double lh = 0.0, lv = 0.0;
       double rh = 0.0, rv = 0.0;
@@ -281,47 +329,42 @@ class EyeTrackingService extends ChangeNotifier {
       if (eyePair != null) {
         if (eyePair.leftEye != null) {
           final offsets = _getEyeGazeOffsets(eyePair.leftEye!);
-          lh = offsets["hOffset"]!;
-          lv = offsets["vOffset"]!;
+          lh = offsets.hOffset;
+          lv = offsets.vOffset;
         }
         if (eyePair.rightEye != null) {
           final offsets = _getEyeGazeOffsets(eyePair.rightEye!);
-          rh = offsets["hOffset"]!;
-          rv = offsets["vOffset"]!;
+          rh = offsets.hOffset;
+          rv = offsets.vOffset;
         }
       }
 
-      leftH = lh;
-      leftV = lv;
-      rightH = rh;
-      rightV = rv;
+      _leftH = lh;
+      _leftV = lv;
+      _rightH = rh;
+      _rightV = rv;
 
       double avgEyeH = (lh + rh) / 2;
       double avgEyeV = (lv + rv) / 2;
 
-      const double kYawWeight = 0.85;
-      const double kPitchWeight = 0.80;
+      double netH = yaw + avgEyeH * _kYawWeight;
+      double netV = pitch + avgEyeV * _kPitchWeight;
 
-      double netH = yaw + avgEyeH * kYawWeight;
-      double netV = pitch + avgEyeV * kPitchWeight;
-      
-      const double baselineScreenV = 0.30;
-      const double baselineScreenH = 0.05;
-
-      bool gazeOk = (netH - baselineScreenH).abs() < hGazeThreshold && (netV - baselineScreenV).abs() < vGazeThreshold;
-      bool headPoseOk = yaw.abs() < 0.40 && pitch.abs() < 0.40 && roll.abs() < 0.40;
+      bool gazeOk = (netH - _kBaselineScreenH).abs() < hGazeThreshold && (netV - _kBaselineScreenV).abs() < vGazeThreshold;
+      // Trạng thái tư thế đầu chỉ kiểm tra yaw và pitch (bỏ qua roll vì nghiêng đầu trái/phải vẫn có thể nhìn màn hình tốt)
+      bool headPoseOk = yaw.abs() < _kMaxHeadYaw && pitch.abs() < _kMaxHeadPitch;
 
       bool totalOk = gazeOk && headPoseOk;
 
-      gazeInfo = "Bù trừ Ngang: ${netH.toStringAsFixed(2)} (Đầu: ${yaw.toStringAsFixed(2)} + Mắt: ${avgEyeH.toStringAsFixed(2)})\n"
+      _gazeInfo = "Bù trừ Ngang: ${netH.toStringAsFixed(2)} (Đầu: ${yaw.toStringAsFixed(2)} + Mắt: ${avgEyeH.toStringAsFixed(2)})\n"
                   "Bù trừ Dọc: ${netV.toStringAsFixed(2)} (Đầu: ${pitch.toStringAsFixed(2)} + Mắt: ${avgEyeV.toStringAsFixed(2)})\n"
                   "Trạng thái: ${totalOk ? '✅ Đang nhìn màn hình' : '❌ Đang nhìn chỗ khác'}";
 
       return totalOk;
     } catch (e) {
       developer.log("Gaze error: $e", name: 'EyeTrackingService');
-      gazeInfo = "Lỗi phân tích hướng nhìn: $e";
-      return true; // Fallback an toàn
+      _gazeInfo = "Lỗi phân tích hướng nhìn: $e";
+      return false; // Fallback an toàn: mặc định không nhìn màn hình khi lỗi
     }
   }
 
@@ -330,10 +373,25 @@ class EyeTrackingService extends ChangeNotifier {
   }
 
   @override
+  void notifyListeners() {
+    if (!_isDisposed) {
+      super.notifyListeners();
+    }
+  }
+
+  @override
   void dispose() {
+    _isDisposed = true;
     stop();
-    controller?.dispose();
-    faceDetector?.dispose();
+    // Không await ở đây vì dispose() là void — chủ động schedule việc giải phóng tài nguyên
+    _controller?.dispose().catchError((e) {
+      developer.log("Error disposing camera: $e", name: 'EyeTrackingService');
+    });
+    _controller = null;
+    _faceDetector?.dispose().catchError((e) {
+      developer.log("Error disposing faceDetector: $e", name: 'EyeTrackingService');
+    });
+    _faceDetector = null;
     super.dispose();
   }
 }

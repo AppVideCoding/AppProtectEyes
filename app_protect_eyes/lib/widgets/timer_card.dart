@@ -29,12 +29,12 @@ class TimerCard extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.05),
+        color: Colors.white.withValues(alpha: 0.05),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: Colors.white.withOpacity(0.1)),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.2),
+            color: Colors.black.withValues(alpha: 0.2),
             blurRadius: 10,
             offset: const Offset(0, 4),
           )
@@ -45,23 +45,28 @@ class TimerCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    isWarning ? Icons.warning_amber_rounded : Icons.hourglass_top_rounded,
-                    color: isWarning ? Colors.redAccent : const Color(0xFF14B8A6),
-                    size: 24,
-                  ),
-                  const SizedBox(width: 10),
-                  Text(
-                    isWarning ? "ĐÃ ĐẾN LÚC NGHỈ NGƠI" : "Hạn định Nhìn màn hình",
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.bold,
-                      color: isWarning ? Colors.redAccent : Colors.white70,
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(
+                      isWarning ? Icons.warning_amber_rounded : Icons.hourglass_top_rounded,
+                      color: isWarning ? Colors.redAccent : const Color(0xFF14B8A6),
+                      size: 24,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        isWarning ? "ĐÃ ĐẾN LÚC NGHỈ NGƠI" : "Hạn định Nhìn màn hình",
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: isWarning ? Colors.redAccent : Colors.white70,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
+                ),
               ),
               IconButton(
                 icon: const Icon(Icons.refresh, color: Colors.white60),
@@ -80,7 +85,7 @@ class TimerCard extends StatelessWidget {
                 child: CircularProgressIndicator(
                   value: progress.clamp(0.0, 1.0),
                   strokeWidth: 8,
-                  backgroundColor: Colors.white.withOpacity(0.08),
+                  backgroundColor: Colors.white.withValues(alpha: 0.08),
                   color: isWarning ? Colors.redAccent : const Color(0xFF0D9488),
                 ),
               ),
@@ -103,10 +108,10 @@ class TimerCard extends StatelessWidget {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             decoration: BoxDecoration(
-              color: isWarning ? Colors.redAccent.withOpacity(0.15) : Colors.white.withOpacity(0.03),
+              color: isWarning ? Colors.redAccent.withValues(alpha: 0.15) : Colors.white.withValues(alpha: 0.03),
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: isWarning ? Colors.redAccent.withOpacity(0.3) : Colors.white.withOpacity(0.05),
+                color: isWarning ? Colors.redAccent.withValues(alpha: 0.3) : Colors.white.withValues(alpha: 0.05),
               ),
             ),
             child: Text(
